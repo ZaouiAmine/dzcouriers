@@ -111,10 +111,15 @@ func (z zr) create(c *call, s Shipment) (Parcel, error) {
 	if len(products) == 0 {
 		products = append(products, map[string]any{"productName": s.ProductText(), "quantity": 1, "unitPrice": s.COD, "stockType": "none"})
 	}
+	desc := s.ProductText()
+	if s.Exchange {
+		// shortcut: ZR has dedicated exchange endpoints (shape unconfirmed); flag it in the description instead
+		desc = strings.TrimSpace(desc + " " + s.exchangeNote())
+	}
 	body := map[string]any{
 		"customer":        map[string]any{"customerId": cust.ID, "name": s.FullName(), "phone": phone},
 		"deliveryAddress": map[string]any{"cityTerritoryId": city.ID, "districtTerritoryId": district, "street": s.Address},
-		"deliveryType":    "home", "amount": s.COD, "description": s.ProductText(),
+		"deliveryType":    "home", "amount": s.COD, "description": desc,
 		"externalId": s.Reference, "orderedProducts": products,
 	}
 	if s.Delivery == Desk {

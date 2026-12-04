@@ -50,8 +50,8 @@ func (n noest) create(c *call, s Shipment) (Parcel, error) {
 	if p2 := LocalPhone(s.Phone2); p2 != "" {
 		m["phone_2"] = p2
 	}
-	if s.Note != "" {
-		m["remarque"] = s.Note
+	if note := s.exchangeNote(); note != "" {
+		m["remarque"] = note // NOEST has no product-to-collect field
 	}
 	if stop == 1 {
 		m["station_code"] = s.DeskID

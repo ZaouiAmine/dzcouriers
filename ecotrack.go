@@ -54,6 +54,9 @@ func (e ecotrack) create(c *call, s Shipment) (Parcel, error) {
 	typ := "1"
 	if s.Exchange {
 		typ = "2"
+		if s.ProductToCollect != "" {
+			q.Set("produit_a_recuperer", s.ProductToCollect)
+		}
 	}
 	q.Set("type", typ)
 	if s.Delivery == Desk {
@@ -171,6 +174,13 @@ func ecoTracking(tracking string, row map[string]any) Tracking {
 	if len(t.Events) == 0 {
 		if raw := str(row["status"]); raw != "" {
 			t.Raw, t.Status = raw, Normalize(FamilyEcotrack, raw)
+		}
+	}
+	t.Payment = paymentOf(FamilyEcotrack, t.Raw)
+	// a later non-money event (e.g. archive) must not hide the last money state
+	for _, e := range t.Events {
+		if p := paymentOf(FamilyEcotrack, e.Raw); p != PaymentNone {
+			t.Payment = p
 		}
 	}
 	return t

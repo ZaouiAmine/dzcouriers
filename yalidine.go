@@ -48,6 +48,12 @@ func (y yalidine) create(c *call, s Shipment) (Parcel, error) {
 		"length": 1, "width": 1, "height": 1, "weight": weight,
 		"freeshipping": s.FreeShipping, "is_stopdesk": s.Delivery == Desk, "has_exchange": s.Exchange,
 	}
+	if s.Exchange {
+		if strings.TrimSpace(s.ProductToCollect) == "" {
+			return Parcel{}, &InvalidError{Field: "product_to_collect", Reason: "required for an exchange"}
+		}
+		p["product_to_collect"] = s.ProductToCollect
+	}
 	if s.Delivery == Desk {
 		id, err := strconv.Atoi(s.DeskID)
 		if err != nil {
@@ -121,12 +127,44 @@ func (y yalidine) track(c *call, trackings []string) ([]Tracking, error) {
 			t.Events = append(t.Events, Event{Status: Normalize(FamilyYalidine, h.Status), Raw: raw,
 				At: parseTime(h.DateStatus), Where: orDefault(h.Center, h.Commune)})
 		}
+		if err := y.payments(c, trackings[start:end], byT); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]Tracking, 0, len(order))
 	for _, k := range order {
 		out = append(out, finish(*byT[k]))
 	}
 	return out, nil
+}
+
+// payments reads payment_status and payment_id (not in the histories) from the parcels endpoint.
+func (y yalidine) payments(c *call, trackings []string, byT map[string]*Tracking) error {
+	q := url.Values{"tracking": {strings.Join(trackings, ",")}, "fields": {"tracking,payment_status,payment_id"},
+		"page_size": {"1000"}}
+	res, err := c.do("GET", "/v1/parcels/", q, y.headers(c), nil)
+	if err == ErrNotFound {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Data []struct {
+			Tracking string `json:"tracking"`
+			Status   string `json:"payment_status"`
+			ID       any    `json:"payment_id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body, &out); err != nil {
+		return &ProviderError{Provider: c.prov.Key, Message: message(res.Body)}
+	}
+	for _, p := range out.Data {
+		if t := byT[p.Tracking]; t != nil {
+			t.Payment, t.PaymentRef = paymentOf(FamilyYalidine, p.Status), str(p.ID)
+		}
+	}
+	return nil
 }
 
 func (y yalidine) label(c *call, tracking string) ([]byte, string, error) {

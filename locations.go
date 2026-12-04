@@ -22,6 +22,9 @@ func WilayaName(code int) string {
 	return wilayas[code]
 }
 
+// wilayaAliases are other common spellings (folded) of wilaya names, accepted by WilayaCode.
+var wilayaAliases = map[string]int{"el meghaier": 57, "el menia": 58, "ain oussera": 65, "boussaada": 68}
+
 // WilayaCode finds a wilaya by name, ignoring case and accents. It returns 0 when unknown.
 func WilayaCode(name string) int {
 	f := fold(name)
@@ -30,5 +33,5 @@ func WilayaCode(name string) int {
 			return i
 		}
 	}
-	return 0
+	return wilayaAliases[f]
 }

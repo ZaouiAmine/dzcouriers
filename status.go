@@ -150,3 +150,29 @@ func guess(f string) Status {
 	}
 	return Unknown
 }
+
+// Payment is the courier's money state for a parcel, separate from its delivery status.
+type Payment string
+
+const (
+	PaymentNone         Payment = ""              // provider does not say
+	PaymentNotCollected Payment = "not_collected" // cash not collected yet (or delivered, not yet cashed in)
+	PaymentCollected    Payment = "collected"     // courier holds the cash
+	PaymentReady        Payment = "ready"         // in a payout batch, ready for the merchant
+	PaymentPaid         Payment = "paid"          // paid out to the merchant
+)
+
+// payments maps raw money states to a Payment. Yalidine sends payment_status; EcoTrack sends
+// money states as tracking statuses.
+var payments = map[string]map[string]Payment{
+	FamilyYalidine: {
+		"not ready": PaymentNotCollected, "ready": PaymentCollected, "receivable": PaymentReady, "payed": PaymentPaid,
+	},
+	FamilyEcotrack: {
+		"livre non encaisse": PaymentNotCollected, "encaissed": PaymentCollected, "encaisse non paye": PaymentCollected,
+		"paiements prets": PaymentReady, "payed": PaymentPaid, "paye et archive": PaymentPaid,
+	},
+}
+
+// paymentOf returns the Payment a raw status or payment_status stands for, or PaymentNone.
+func paymentOf(family, raw string) Payment { return payments[family][fold(raw)] }

@@ -79,6 +79,10 @@ type Shipment struct {
 	CanOpen      bool
 	FreeShipping bool // merchant pays the delivery fee
 	Note         string
+
+	// ProductToCollect describes what the courier takes back on an exchange (required by Yalidine
+	// when Exchange is set; sent in the note where the provider has no dedicated field).
+	ProductToCollect string
 }
 
 // FullName joins first and last name.
@@ -105,6 +109,14 @@ func (s Shipment) ProductText() string {
 	return strings.Join(parts, ", ")
 }
 
+// exchangeNote is Note plus the product to collect, for providers without a dedicated field.
+func (s Shipment) exchangeNote() string {
+	if !s.Exchange || strings.TrimSpace(s.ProductToCollect) == "" {
+		return s.Note
+	}
+	return strings.TrimSpace(s.Note + " Échange, à récupérer: " + s.ProductToCollect)
+}
+
 // Parcel is a created shipment.
 type Parcel struct {
 	Tracking   string
@@ -122,10 +134,12 @@ type Event struct {
 
 // Tracking is the history of one parcel, oldest event first.
 type Tracking struct {
-	Tracking string
-	Status   Status
-	Raw      string
-	Events   []Event
+	Tracking   string
+	Status     Status
+	Raw        string
+	Events     []Event
+	Payment    Payment // courier money state, PaymentNone when the provider does not expose it
+	PaymentRef string  // provider payment / manifest id, when known (Yalidine payment_id)
 }
 
 // DeskInfo is a pickup point.

@@ -49,6 +49,21 @@ on_hold, delivered, returned, cancelled, lost, unknown`. `Normalize(family, raw)
 one of these. It uses the exact tables first and falls back to keywords, so new wordings still land somewhere
 sensible.
 
+## Payments
+
+Delivered is not paid. `Tracking.Payment` and `Update.Payment` carry the courier's money state, separate from
+`Status`: `not_collected`, `collected` (the courier holds the cash), `ready` (in a payout batch) and `paid`.
+It is empty (`PaymentNone`) when the provider does not say. `PaymentRef` is the provider's payment id, when known.
+
+| Family | Source | Mapping |
+|---|---|---|
+| Yalidine | `payment_status` + `payment_id` (one extra `GET /v1/parcels/` per 50 parcels in `Track`), webhook `parcel_payment_updated` | `not-ready` → not_collected, `ready` → collected, `receivable` → ready, `payed` → paid |
+| EcoTrack | money tracking statuses (`Status` stays `delivered`) | `livre_non_encaisse` → not_collected, `encaissed` / `encaisse_non_paye` → collected, `paiements_prets` → ready, `payed` / `paye_et_archive` → paid |
+| Others | not exposed | — |
+
+Payment webhook updates have `Type == "parcel_payment_updated"`, `Payment` set and an empty `Status`; `Raw` is
+Yalidine's payment status.
+
 ## Webhooks
 
 ```go
@@ -75,5 +90,11 @@ go run ./cmd/dzcheck test -p packers -c api_token=XXX -t TRACKING   # read-only,
   is the parcel UUID.
 - **Maystro**: `Parcel.Tracking` is Maystro's order ID, and `Shipment.CommuneID` must be Maystro's commune ID.
 - **Procolis**: the tracking is your `Reference`.
+- **Exchange** (`Shipment.Exchange` + `ProductToCollect`): Yalidine sends `has_exchange` and `product_to_collect`
+  (required, `Create` refuses an exchange without it). EcoTrack sends `type=2` and `produit_a_recuperer`. NOEST sends
+  `type_id=2` with the product in `remarque`. ZR puts it in the parcel description. Maystro and Procolis return an
+  error wrapping `ErrUnsupported`.
+- **Wilayas**: `WilayaCode` also accepts El Meghaier (57), El Menia (58), Aïn Oussera (65) and Boussaâda (68);
+  `WilayaName` keeps the courier spelling.
 
 MIT licensed.

@@ -11,14 +11,18 @@ import (
 	"strings"
 )
 
-// Update is one status change pushed by a provider.
+// Update is one status or payment change pushed by a provider. Payment events (Yalidine
+// parcel_payment_updated) carry Payment and PaymentRef with Status left empty; Raw is then the
+// provider's payment status.
 type Update struct {
-	EventID  string
-	Tracking string
-	Status   Status
-	Raw      string
-	At       string
-	Type     string
+	EventID    string
+	Tracking   string
+	Status     Status
+	Raw        string
+	At         string
+	Type       string
+	Payment    Payment
+	PaymentRef string
 }
 
 // ErrSignature is returned when a webhook signature does not match.
@@ -109,6 +113,7 @@ func yalidineHook(body []byte) ([]Update, error) {
 				Tracking string  `json:"tracking"`
 				Status   string  `json:"status"`
 				Reason   *string `json:"reason"`
+				Payment  any     `json:"payment_id"`
 			} `json:"data"`
 		} `json:"events"`
 	}
@@ -128,6 +133,8 @@ func yalidineHook(body []byte) ([]Update, error) {
 			u.Status = Cancelled
 		case "parcel_created":
 			u.Status = Created
+		case "parcel_payment_updated":
+			u.Payment, u.PaymentRef = paymentOf(FamilyYalidine, e.Data.Status), str(e.Data.Payment)
 		default:
 			continue
 		}

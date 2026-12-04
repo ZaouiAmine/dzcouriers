@@ -2,6 +2,7 @@ package dzcouriers
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 )
 
@@ -15,6 +16,9 @@ func (maystro) headers(c *call) map[string]string {
 }
 
 func (m maystro) create(c *call, s Shipment) (Parcel, error) {
+	if s.Exchange {
+		return Parcel{}, fmt.Errorf("%w: Maystro has no exchange", ErrUnsupported)
+	}
 	commune, err := strconv.Atoi(s.CommuneID)
 	if err != nil {
 		return Parcel{}, &InvalidError{Field: "commune", Reason: "Maystro commune id required"}

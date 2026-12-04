@@ -2,6 +2,7 @@ package dzcouriers
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 )
 
@@ -18,12 +19,11 @@ func (p procolis) create(c *call, s Shipment) (Parcel, error) {
 	if s.Delivery == Desk {
 		mode = "1"
 	}
-	kind := "0"
 	if s.Exchange {
-		kind = "1"
+		return Parcel{}, fmt.Errorf("%w: Procolis has no documented exchange", ErrUnsupported)
 	}
 	colis := map[string]any{
-		"Tracking": s.Reference, "TypeLivraison": mode, "TypeColis": kind, "Confrimee": "1",
+		"Tracking": s.Reference, "TypeLivraison": mode, "TypeColis": "0", "Confrimee": "1",
 		"Client": s.FullName(), "MobileA": LocalPhone(s.Phone), "MobileB": LocalPhone(s.Phone2),
 		"Adresse": orDefault(s.Address, s.Commune), "IDWilaya": strconv.Itoa(s.WilayaCode), "Commune": s.Commune,
 		"Total": strconv.FormatInt(s.COD, 10), "Note": s.Note, "Produit": s.ProductText(), "ID_Externe": s.Reference,

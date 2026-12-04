@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -74,6 +75,15 @@ func TestWilayas(t *testing.T) {
 	}
 	if WilayaCode("bejaia") != 6 || WilayaCode("Bou Saada") != 68 || WilayaCode("nowhere") != 0 {
 		t.Fatal("codes")
+	}
+	for name, code := range map[string]int{"El M'Ghair": 57, "El Meghaier": 57, "El Meniaa": 58, "El Menia": 58,
+		"Aïn Oussara": 65, "Aïn Oussera": 65, "Bou Saâda": 68, "Boussaâda": 68} {
+		if got := WilayaCode(name); got != code {
+			t.Errorf("%s: %d, want %d", name, got, code)
+		}
+	}
+	if WilayaName(57) != "El M'Ghair" || WilayaName(68) != "Bou Saâda" {
+		t.Fatal("names must keep the courier spelling")
 	}
 }
 
@@ -301,5 +311,141 @@ func TestYalidineWebhook(t *testing.T) {
 	ups, err = ParseWebhook("zr", nil, []byte(`{"type":"parcel.state.updated","data":{"trackingNumber":"ZR-1","state":{"name":"Delivered"}}}`), "")
 	if err != nil || len(ups) != 1 || ups[0].Status != Delivered {
 		t.Fatal(ups, err)
+	}
+}
+
+func TestExchange(t *testing.T) {
+	f := &fake{routes: map[string]string{
+		"POST /v1/parcels/":                 `{"A100":{"success":true,"tracking":"yal-1","label":"x"}}`,
+		"POST /api/v1/create/order":         `{"success":true,"tracking":"ECO-1"}`,
+		"POST /api/v1/valid/order":          `{"success":true}`,
+		"POST /api/public/create/order":     `{"success":true,"tracking":"NO-1"}`,
+		"POST /api/public/valid/order":      `{"success":true}`,
+		"POST /api/v1/customers/individual": `{"id":"cust-1"}`,
+		"POST /api/v1/territories/search":   `{"items":[{"id":"city-16","code":16,"level":"wilaya"},{"id":"dist-1","parentId":"city-16"}]}`,
+		"POST /api/v1/parcels":              `{"id":"parcel-uuid"}`,
+		"GET /api/v1/parcels/parcel-uuid":   `{"trackingNumber":"ZR-9"}`,
+	}}
+	cl := &Client{Transport: f}
+	s := shipment()
+	s.Exchange = true
+	yal := Account{Provider: "yalidine", Credentials: map[string]string{"api_id": "id", "api_token": "tok"}}
+	if _, err := cl.Create(yal, s); err == nil {
+		t.Fatal("Yalidine exchange without product_to_collect accepted")
+	} else if e, ok := err.(*InvalidError); !ok || e.Field != "product_to_collect" {
+		t.Fatal(err)
+	}
+	if len(f.seen) != 0 {
+		t.Fatal("request sent for an invalid exchange")
+	}
+	s.ProductToCollect = "Robe taille M"
+	if _, err := cl.Create(yal, s); err != nil {
+		t.Fatal(err)
+	}
+	var yb []map[string]any
+	_ = json.Unmarshal(f.last("POST /v1/parcels/").Body, &yb)
+	if yb[0]["has_exchange"] != true || yb[0]["product_to_collect"] != "Robe taille M" {
+		t.Fatal(yb[0])
+	}
+
+	if _, err := cl.Create(Account{Provider: "packers", Credentials: map[string]string{"api_token": "t"}}, s); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := url.Parse(f.last("POST /api/v1/create/order").URL)
+	if q.Query().Get("type") != "2" || q.Query().Get("produit_a_recuperer") != "Robe taille M" {
+		t.Fatal(q.RawQuery)
+	}
+
+	if _, err := cl.Create(Account{Provider: "noest", Credentials: map[string]string{"api_token": "t", "user_guid": "g"}}, s); err != nil {
+		t.Fatal(err)
+	}
+	var nb map[string]any
+	_ = json.Unmarshal(f.last("POST /api/public/create/order").Body, &nb)
+	if nb["type_id"] != float64(2) || !strings.Contains(str(nb["remarque"]), "Robe taille M") {
+		t.Fatal(nb)
+	}
+
+	if _, err := cl.Create(Account{Provider: "zr", Credentials: map[string]string{"api_key": "k", "tenant_id": "t"}}, s); err != nil {
+		t.Fatal(err)
+	}
+	var zb map[string]any
+	_ = json.Unmarshal(f.last("POST /api/v1/parcels").Body, &zb)
+	if !strings.Contains(str(zb["description"]), "Robe taille M") {
+		t.Fatal(zb)
+	}
+
+	n := len(f.seen)
+	for _, acc := range []Account{
+		{Provider: "maystro", Credentials: map[string]string{"api_token": "x"}},
+		{Provider: "abex", Credentials: map[string]string{"key": "k", "token": "t"}},
+	} {
+		if _, err := cl.Create(acc, s); !errors.Is(err, ErrUnsupported) {
+			t.Fatal(acc.Provider, err)
+		}
+	}
+	if len(f.seen) != n {
+		t.Fatal("unsupported exchange still sent a request")
+	}
+}
+
+func TestPayments(t *testing.T) {
+	f := &fake{routes: map[string]string{
+		"GET /v1/histories/": `{"data":[{"tracking":"yal-1","status":"Livré","date_status":"2026-09-02 15:00:00"},
+			{"tracking":"yal-2","status":"Expédié","date_status":"2026-09-02 15:00:00"}]}`,
+		"GET /v1/parcels/": `{"data":[{"tracking":"yal-1","payment_status":"receivable","payment_id":"PAY-77"},
+			{"tracking":"yal-2","payment_status":"not-ready","payment_id":null}]}`,
+		"GET /api/v1/get/trackings/info": `{"ECO-1":{"activity":[{"status":"livred","date":"2026-09-01","time":"09:00"},
+			{"status":"encaissed","date":"2026-09-02","time":"09:00"},{"status":"paiements_prets","date":"2026-09-03","time":"09:00"}]},
+			"ECO-2":{"status":"payed"},"ECO-3":{"status":"livred"}}`,
+	}}
+	cl := &Client{Transport: f}
+	yal := Account{Provider: "yalidine", Credentials: map[string]string{"api_id": "id", "api_token": "tok"}}
+	ts, err := cl.Track(yal, "yal-1", "yal-2")
+	if err != nil || len(ts) != 2 {
+		t.Fatal(ts, err)
+	}
+	if ts[0].Status != Delivered || ts[0].Payment != PaymentReady || ts[0].PaymentRef != "PAY-77" {
+		t.Fatal(ts[0])
+	}
+	if ts[1].Payment != PaymentNotCollected || ts[1].PaymentRef != "" {
+		t.Fatal(ts[1])
+	}
+	u, _ := url.Parse(f.last("GET /v1/parcels/").URL)
+	if u.Query().Get("tracking") != "yal-1,yal-2" || !strings.Contains(u.Query().Get("fields"), "payment_id") {
+		t.Fatal(u.RawQuery)
+	}
+
+	eco := Account{Provider: "packers", Credentials: map[string]string{"api_token": "t"}}
+	ts, err = cl.Track(eco, "ECO-1", "ECO-2", "ECO-3")
+	if err != nil || len(ts) != 3 {
+		t.Fatal(ts, err)
+	}
+	want := []Payment{PaymentReady, PaymentPaid, PaymentNone}
+	for i, tr := range ts {
+		if tr.Status != Delivered || tr.Payment != want[i] {
+			t.Errorf("%s: %s/%q, want delivered/%q", tr.Tracking, tr.Status, tr.Payment, want[i])
+		}
+	}
+	for raw, p := range map[string]Payment{"livre_non_encaisse": PaymentNotCollected, "encaisse_non_paye": PaymentCollected,
+		"payé_et_archivé": PaymentPaid, "Livré": PaymentNone} {
+		if got := paymentOf(FamilyEcotrack, raw); got != p || Normalize(FamilyEcotrack, raw) != Delivered {
+			t.Errorf("%s: %q", raw, got)
+		}
+	}
+}
+
+func TestYalidinePaymentWebhook(t *testing.T) {
+	body := []byte(`{"type":"parcel_payment_updated","events":[
+		{"event_id":"p1","occurred_at":"2026-09-05 10:00:00","data":{"tracking":"yal-1","status":"payed","payment_id":"PAY-77"}},
+		{"event_id":"p2","occurred_at":"2026-09-05 10:00:00","data":{"tracking":"yal-2","status":"ready","payment_id":null}}]}`)
+	ups, err := ParseWebhook("guepex", nil, body, "")
+	if err != nil || len(ups) != 2 {
+		t.Fatal(ups, err)
+	}
+	if u := ups[0]; u.Payment != PaymentPaid || u.PaymentRef != "PAY-77" || u.Status != "" || u.Type != "parcel_payment_updated" || u.Raw != "payed" {
+		t.Fatal(u)
+	}
+	if ups[1].Payment != PaymentCollected || ups[1].PaymentRef != "" {
+		t.Fatal(ups[1])
 	}
 }
